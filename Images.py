@@ -33,7 +33,7 @@ class Images:
         nameList.sort(key=extractNumbers)
 
         for fileName in tqdm(nameList, desc= "Loading images"): # Recorre los archivos de la carpeta de entrada
-            if fileName.endswith(".jpg") or fileName.endswith(".png"):
+            if fileName.lower().endswith((".jpg", ".png", ".webp")):
                 img = cv2.imread(os.path.join(input_dir, fileName), cv2.IMREAD_UNCHANGED)
                 completeImageName = os.path.splitext(fileName)[0]
                 imageName = extractLetters(completeImageName)

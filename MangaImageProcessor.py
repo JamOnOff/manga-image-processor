@@ -20,17 +20,20 @@ class MangaImageProcessor:
     def __initialize(self):
         self.__parser = argparse.ArgumentParser(description='Program to process manga images by cutting or concatenating them.')
         #entradas y salidas basicas
-        self.__parser.add_argument('-i', '--input', dest='input', help='Input path', required=True)
-        self.__parser.add_argument('-o', '--output', dest='output', help='Output path', required=True)
+        self.__parser.add_argument('-i', '--input', dest='input', help='Input path (default: input)', default='input')
+        self.__parser.add_argument('-o', '--output', dest='output', help='Output path (default: output)', default='output')
         self.__parser.add_argument('-o2', '--output2', dest='output2', help='Optional output path, functional only in OCR mode. Address where non-text images will be saved.', required=False)
         #modo - split - concatenate
-        self.__parser.add_argument('-m', '--mode', choices=['s', 'c', 'ocr'], default='s', help="Processing mode: 'split' (default), 'concatenate' o 'split-with-ocr'")
+        self.__parser.add_argument('-m', '--mode', choices=['s', 'c', 'ocr'], default='ocr', help="Processing mode: 'split', 'concatenate' o 'split-with-ocr' (default)")
         self.__parser.add_argument('-l', '--detect-lang', nargs='+', default='en', help="Language to detect, default = English")
+        self.__parser.add_argument('--separate', action='store_true', help='Kept for compatibility: OCR mode always separates images with and without text (output and output_no_text)')
+        self.__parser.add_argument('--ignore-text', dest='ignore_text', nargs='*', default=['manhuadragon.com'], help='Watermarks that do not count as text in OCR mode (default: manhuadragon.com)')
+        self.__parser.add_argument('--fast', action='store_true', help='In OCR mode, detect text at reduced resolution: about twice as fast, but may miss some short texts')
 
         self.__args = self.__parser.parse_args()
 
         self.__Images = Images(self.__args.input)
-        self.__OCRController = OCRController(self.__args.detect_lang)
+        self.__OCRController = OCRController(self.__args.detect_lang, self.__args.ignore_text, self.__args.fast)
 
     def process(self):
         """
@@ -54,10 +57,12 @@ class MangaImageProcessor:
             self.__Images.concatenateImages(output)
         else: #ocr
             output2 = self.__args.output2
-            if not output2: # si no se especifica output2, se usa solo output
-                self.__OCRController.splitImage(self.__Images.getImagesInfoList(), output)
-            else:
-                self.__OCRController.splitImage(self.__Images.getImagesInfoList(), output, self.__args.output2)
+            
+            # Si no se especificó output2, las zonas sin texto van a una carpeta aparte
+            if not output2:
+                output2 = output + '_no_text'
+            
+            self.__OCRController.splitImage(self.__Images.getImagesInfoList(), output, output2)
 
         
 

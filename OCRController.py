@@ -3,7 +3,13 @@ import cv2
 import easyocr
 import torch
 
+from difflib import SequenceMatcher
+from easyocr.utils import get_paragraph
 from tqdm import tqdm
+
+MIN_CONFIDENCE = 0.24 # por debajo de esto, lo detectado suele ser un dibujo o una onomatopeya
+FAST_CANVAS = 1280 # lado máximo, en píxeles, con el que se busca texto en modo rápido
+FULL_CANVAS = 2560 # igual a maxHeight: no reduce la imagen
 
 class OCRController:
     __entity = None
@@ -11,14 +17,17 @@ class OCRController:
     __reader = None
     __data = []
 
-    def __new__(cls, detectLanguage):
+    def __new__(cls, detectLanguage, ignoreText = (), fast = False):
         if cls.__entity is None:
             cls.__entity = super(OCRController, cls).__new__(cls)
-            cls.__entity.__initialize(detectLanguage)
+            cls.__entity.__initialize(detectLanguage, ignoreText, fast)
         return cls.__entity
 
 
-    def __initialize(self, detectLanguage):
+    def __initialize(self, detectLanguage, ignoreText, fast):
+        self.__canvasSize = FAST_CANVAS if fast else FULL_CANVAS
+        self.__ignoreText = [''.join(filter(str.isalnum, t.lower())) for t in ignoreText]
+
         # Verifica si CUDA (GPU) está disponible
         if torch.cuda.is_available():
             self.__device = 'cuda'
@@ -31,34 +40,31 @@ class OCRController:
         else:
             self.__reader = easyocr.Reader([detectLanguage.lower()], model_storage_directory="models", gpu=self.__device)
 
-    def __cleanData(self, data):
-            """
-            Recursively cleans the OCR data by removing empty sublists and ensuring that each sublist contains
-            a list of coordinates and a string of text.
+    def __isIgnored(self, text):
+        # el OCR lee las marcas de agua con errores, por eso se compara por similitud
+        text = ''.join(filter(str.isalnum, text.lower()))
+        return any(SequenceMatcher(None, text, ignored).ratio() > 0.55 for ignored in self.__ignoreText)
 
-            Args:
-                data (list): The OCR data to be cleaned.
+    def __readText(self, img):
+        """
+        Runs the OCR and groups the lines into paragraphs, like readtext(paragraph=True),
+        but keeping the best confidence of each paragraph (0 for ignored texts).
 
-            Returns:
-                list: The cleaned OCR data.
-            """
-            
-            if len(data) == 2 and type(list[-1]) is str: # 1 sublista con las coordenadas y 1 con el texto
-                return [data]
-            
-            cleanList = []
-            for d in data:
-                if not d: # si la sublista está vacia
-                    continue
-                if len(d) == 2 and type(d[-1]) is str:
-                    cleanList.append(d)
-                    continue
-
-                subLista = self.__cleanData(d)
-                if subLista:
-                    cleanList += subLista
-            
-            return cleanList
+        Returns:
+            list: [box, text, confidence] for each paragraph.
+        """
+        lines = self.__reader.readtext(img, batch_size=5, canvas_size=self.__canvasSize)
+        boxes = []
+        for box, text in get_paragraph(lines, x_ths=1.0, y_ths=0.5):
+            confidence = 0
+            for points, lineText, lineConfidence in lines:
+                x = sum(p[0] for p in points) / 4
+                y = sum(p[1] for p in points) / 4
+                inside = box[0][0] <= x <= box[2][0] and box[0][1] <= y <= box[2][1]
+                if inside and not self.__isIgnored(lineText):
+                    confidence = max(confidence, lineConfidence)
+            boxes.append([box, text, confidence])
+        return boxes
 
     def __detectCollisionY_aux(self, list1 , list2):
             dist = 10
@@ -104,7 +110,7 @@ class OCRController:
                     mergedBox = [[[min(subL1[0][0][0], subL2[0][0][0]), min(subL1[0][0][1], subL2[0][0][1])], 
                                 [max(subL1[0][1][0], subL2[0][1][0]), min(subL1[0][1][1], subL2[0][1][1])], 
                                 [max(subL1[0][2][0], subL2[0][2][0]), max(subL1[0][2][1], subL2[0][2][1])], 
-                                [min(subL1[0][3][0], subL2[0][3][0]), max(subL1[0][3][1], subL2[0][3][1])]], subL1[1] + ". " + subL2[1]]
+                                [min(subL1[0][3][0], subL2[0][3][0]), max(subL1[0][3][1], subL2[0][3][1])]], subL1[1] + ". " + subL2[1], max(subL1[2], subL2[2])]
                     mergedList.append(mergedBox)
 
                     boxList.pop(i)
@@ -154,13 +160,11 @@ class OCRController:
         # ajusta los puntos de las cajas
         newDataList = []
         for d in data:
-            addData = True
-            for i in range(len(d[0])):
-                if d[0][i][1] > height or d[0][i][0] > width or d[0][i][1] < 0 or d[0][i][0] < 0:
-                    addData = False
-                    break
+            for p in d[0]: # recorta la caja a los bordes de la imagen
+                p[0] = min(max(p[0], 0), width)
+                p[1] = min(max(p[1], 0), height)
             
-            if not addData or d[0][0][0] == d[0][1][0] or d[0][0][1] == d[0][3][1]:
+            if d[0][0][0] == d[0][1][0] or d[0][0][1] == d[0][3][1]:
                 continue
             newDataList.append(d)
         
@@ -178,6 +182,7 @@ class OCRController:
             """
             height, width, _ = img.shape
             maxHeight = 2560
+            self.__data = [] # no heredar las cajas de la imagen anterior
             
             if height > maxHeight:
                 for y1 in tqdm(range(0, height, int(maxHeight * 0.8)), desc = "Processing split image with OCR "):
@@ -186,15 +191,16 @@ class OCRController:
                         y2 = height
 
                     splitImage = img[y1:y2, 0:width]
-                    newData = self.__cleanData(self.__reader.readtext(splitImage, paragraph=True, batch_size=5))
+                    newData = self.__readText(splitImage)
 
                     for d in newData:
                         for i in range(len(d[0])): # recorre los puntos de la caja
                             d[0][i][1] += y1 # ajusta el eje y
                     self.__data += self.__mergeBoxes(newData)
             else:
-                self.__data = self.__cleanData(self.__reader.readtext(img, paragraph=True, batch_size=5))
+                self.__data = self.__readText(img)
             self.__data = self.__verifyData(self.__mergeBoxes(self.__data), img)
+            self.__data = [d for d in self.__data if d[2] >= MIN_CONFIDENCE]
             self.__data.sort(key=lambda y: y[0][0][1]) # ordena las cajas por el eje 'Y' del primer punto
     
     def splitImage(self, imagesInfo, output_dir, output_dir2 = None):
@@ -210,7 +216,11 @@ class OCRController:
             Returns:
                 None
             """
-            numImagen = 1
+            for d in (output_dir, output_dir2):
+                if d:
+                    os.makedirs(d, exist_ok=True)
+
+            numImagen = 1 # numeración única entre ambas carpetas, en orden de lectura
             for imgInf in tqdm(imagesInfo, desc = "Processing images with OCR"):
                 img, imageName = imgInf
                 self.__process(img)
@@ -225,6 +235,6 @@ class OCRController:
                     if output_dir2 and not box[1]:
                         dir = output_dir2
 
-                    imageName_output = imageName + f"_{numImagen}.jpg"
+                    imageName_output = "_".join(filter(None, [f"{numImagen:04d}", imageName])) + ".jpg"
                     cv2.imwrite(os.path.join(dir, imageName_output), splitImage)
                     numImagen += 1
