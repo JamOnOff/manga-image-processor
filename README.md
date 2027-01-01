@@ -89,6 +89,8 @@ python MangaImageProcessor.py -m c
 
 **RapidOCR** is the default. It accepts English, Spanish, French, German, Italian and Portuguese (`en`, `es`, `fr`, `de`, `it`, `pt`), but has only been tested with English. It ignores Chinese characters, such as untranslated sound effects.
 
+With hardware acceleration it uses the medium models, which mistake fewer drawings for text. They are downloaded into `.venv` the first time (139 MB). On the processor it uses the small models, because the medium ones would be too slow.
+
 **EasyOCR** supports [more languages](https://www.jaided.ai/easyocr/), but is much slower. It uses CUDA if the installed PyTorch supports it. Install it in a separate environment with Python 3.10:
 
 ```bash

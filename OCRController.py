@@ -14,6 +14,7 @@ ACCELERATORS = {
     "DmlExecutionProvider": "use_dml", # cualquier tarjeta gráfica en Windows
     "CoreMLExecutionProvider": "use_coreml", # Mac
 }
+EDGE = 2 # píxeles hasta el borde de la zona analizada con los que un texto se considera cortado
 FAST_CANVAS = 1600 # lado máximo, en píxeles, con el que se busca texto en modo rápido
 FULL_CANVAS = 2560 # igual a maxHeight: no reduce la imagen
 
@@ -43,9 +44,11 @@ class OCRController:
 
         if engine == 'easyocr':
             self.__minConfidence = 0.2 # por debajo de esto, lo detectado suele ser un dibujo o una onomatopeya
+            self.__ignoreCutText = False # a veces solo lee bien un texto en la zona donde está cortado
             self.__readLines = self.__loadEasyOCR(languages, fast, cpu)
         else:
-            self.__minConfidence = 0.5
+            self.__minConfidence = 0.7
+            self.__ignoreCutText = True
             self.__readLines = self.__loadRapidOCR(languages, cpu)
 
     # Cada motor se importa solo si se usa, para no tener que instalar los dos.
@@ -67,27 +70,17 @@ class OCRController:
             raise SystemExit(f"RapidOCR is not set up for {', '.join(sorted(unsupported))}. Use --engine easyocr")
 
         import onnxruntime
-        from rapidocr import RapidOCR
 
         accelerator = chooseAccelerator(onnxruntime.get_available_providers(), cpu)
         if accelerator == "CUDAExecutionProvider" and hasattr(onnxruntime, "preload_dlls"):
             onnxruntime.preload_dlls() # encuentra CUDA aunque esté instalado con pip
 
-        params = {
-            "Global.use_cls": False, # no hay texto al revés
-            "Global.max_side_len": FULL_CANVAS,
-            "Global.text_score": 0.0, # la confianza se filtra después
-            "Global.log_level": "error",
-        }
-        if accelerator:
-            params[f"EngineConfig.onnxruntime.{ACCELERATORS[accelerator]}"] = True
-        reader = RapidOCR(params=params)
-
+        reader, used = self.__createRapidOCR(accelerator)
         # ONNX Runtime pasa al procesador sin avisar si la aceleración no arranca
-        used = reader._load_det_model().session.session.get_providers()[0]
-        print(f"OCR: RapidOCR ({used})")
         if accelerator and used != accelerator:
-            print(f"Warning: {accelerator} could not start, using {used}")
+            print(f"Warning: {accelerator} could not start, using the processor")
+            reader, used = self.__createRapidOCR(None)
+        print(f"OCR: RapidOCR ({used})")
 
         def readLines(img):
             result = reader(img)
@@ -102,6 +95,27 @@ class OCRController:
                 lines.append((points, text, confidence))
             return lines
         return readLines
+
+    def __createRapidOCR(self, accelerator):
+        from rapidocr import RapidOCR
+        from rapidocr.utils.typings import ModelType
+
+        params = {
+            "Global.use_cls": False, # no hay texto al revés
+            "Global.max_side_len": FULL_CANVAS,
+            "Global.text_score": 0.0, # la confianza se filtra después
+            "Global.log_level": "error",
+        }
+        if accelerator:
+            # el modelo mediano confunde menos dibujos con texto, pero es muy lento en el procesador
+            params.update({
+                f"EngineConfig.onnxruntime.{ACCELERATORS[accelerator]}": True,
+                "Det.model_type": ModelType.MEDIUM,
+                "Rec.model_type": ModelType.MEDIUM,
+                "Det.limit_side_len": 1200, # amplía las páginas más estrechas antes de buscar texto
+            })
+        reader = RapidOCR(params=params)
+        return reader, reader._load_det_model().session.session.get_providers()[0]
 
     def __isIgnored(self, text):
         # el OCR lee las marcas de agua con errores, por eso se compara por similitud
@@ -248,6 +262,9 @@ class OCRController:
 
                     splitImage = img[y1:y2, 0:width]
                     newData = self.__readText(splitImage)
+                    if self.__ignoreCutText: # el texto cortado por el borde sale entero en la zona vecina
+                        newData = [d for d in newData
+                                   if (y1 == 0 or d[0][0][1] > EDGE) and (y2 == height or d[0][2][1] < y2 - y1 - EDGE)]
 
                     for d in newData:
                         for i in range(len(d[0])): # recorre los puntos de la caja

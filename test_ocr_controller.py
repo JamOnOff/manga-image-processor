@@ -11,7 +11,9 @@ from OCRController import OCRController, chooseAccelerator
 
 def fakeReadLines(img):
     # el valor del primer píxel indica qué "texto" hay en la ventana
-    text = {1: ("HELLO", 0.9), 2: ("MANHUADRACOH COH", 0.6), 3: ("XQ", 0.05)}.get(int(img[0, 0, 0]))
+    text = {1: ("HELLO", 0.9), 2: ("MANHUADRACOH COH", 0.9), 3: ("XQ", 0.05)}.get(int(img[0, 0, 0]))
+    if img[0, 0, 0] == 4 and img.shape[0] == 2560: # texto cortado por el borde de la zona
+        return [([[10, 2500], [90, 2500], [90, 2560], [10, 2560]], "HALF", 0.9)]
     if not text:
         return []
     # dos líneas del mismo globo, separadas 10 píxeles
@@ -22,7 +24,8 @@ def cut(height, marks):
     controller = object.__new__(OCRController)
     controller._OCRController__readLines = fakeReadLines
     controller._OCRController__ignoreText = ["manhuadragoncom"]
-    controller._OCRController__minConfidence = 0.5
+    controller._OCRController__minConfidence = 0.7
+    controller._OCRController__ignoreCutText = True
     images = []
     for mark in marks:
         img = np.zeros((height, 100, 3), np.uint8)
@@ -40,6 +43,9 @@ if __name__ == "__main__":
         text, noText = cut(height, [1, 0, 2, 3])
         assert text == ["0002.jpg"], text
         assert noText == ["0001.jpg", "0003.jpg", "0004.jpg", "0005.jpg", "0006.jpg"], noText
+
+    # el texto cortado por el borde de una zona no cuenta
+    assert cut(3000, [4]) == ([], ["0001.jpg"])
 
     # las páginas se unen en orden y al ancho más repetido
     pages = object.__new__(Images)
