@@ -2,6 +2,7 @@
 import os
 import tempfile
 
+import cv2
 import numpy as np
 
 from Images import Images
@@ -40,11 +41,16 @@ if __name__ == "__main__":
         assert text == ["0002.jpg"], text
         assert noText == ["0001.jpg", "0003.jpg", "0004.jpg", "0005.jpg", "0006.jpg"], noText
 
-    # las páginas se unen en orden y al ancho de la mayor
+    # las páginas se unen en orden: al ancho mayor para recortar, y al más repetido para concatenar
     pages = object.__new__(Images)
-    pages._Images__imageInfoList = [[np.full((50, 100, 3), 10, np.uint8), "a"], [np.full((50, 50, 3), 20, np.uint8), "b"]]
+    pages._Images__imageInfoList = [[np.full((50, 100, 3), 10, np.uint8), "a"], [np.full((50, 50, 3), 20, np.uint8), "b"],
+                                     [np.full((400, 200, 3), 30, np.uint8), "c"], [np.full((50, 100, 3), 40, np.uint8), "d"]]
     (strip, _), = pages.getJoinedImage()
-    assert strip.shape == (150, 100, 3) and strip[49, 0, 0] == 10 and strip[50, 0, 0] == 20
+    assert strip.shape == (800, 200, 3)
+    assert [strip[y, 0, 0] for y in (99, 100, 299, 300, 699, 700)] == [10, 20, 20, 30, 30, 40]
+    with tempfile.TemporaryDirectory() as tmp:
+        pages.concatenateImages(tmp)
+        assert cv2.imread(os.path.join(tmp, "d_1.jpg")).shape == (400, 100, 3)
 
     # cada equipo usa su aceleración, y el procesador si no hay ninguna
     cpu = "CPUExecutionProvider"

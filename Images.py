@@ -1,6 +1,7 @@
 import os
 import cv2
 
+from collections import Counter
 from tqdm import tqdm
 
 def extractLetters(s):
@@ -74,6 +75,16 @@ class Images:
     def getImagesInfoList(self):
         return self.__imageInfoList
 
+    def __imagesWithWidth(self, width):
+        # ajusta todas las imágenes a ese ancho, sin deformarlas
+        images = []
+        for img, _ in self.__imageInfoList:
+            if img.shape[1] != width:
+                interpolation = cv2.INTER_AREA if img.shape[1] > width else cv2.INTER_CUBIC
+                img = cv2.resize(img, (width, round(img.shape[0] * width / img.shape[1])), interpolation=interpolation)
+            images.append(img)
+        return images
+
     def getJoinedImage(self):
         """
         Joins all the images into one continuous strip, scaled to the widest one,
@@ -86,12 +97,7 @@ class Images:
             return []
 
         width = max(img.shape[1] for img, _ in self.__imageInfoList)
-        images = []
-        for img, _ in self.__imageInfoList:
-            if img.shape[1] != width:
-                img = cv2.resize(img, (width, round(img.shape[0] * width / img.shape[1])), interpolation=cv2.INTER_CUBIC)
-            images.append(img)
-        return [[cv2.vconcat(images), self.__imageInfoList[0][1]]]
+        return [[cv2.vconcat(self.__imagesWithWidth(width)), self.__imageInfoList[0][1]]]
     
     def concatenateImages(self, output_dir):
             """
@@ -108,11 +114,13 @@ class Images:
             
             pos1 = 0
 
-            imageList = [subList[0] for subList in self.__imageInfoList]
+            # el ancho más repetido; si hay empate, el mayor
+            widths = Counter(img.shape[1] for img, _ in self.__imageInfoList)
+            imageList = self.__imagesWithWidth(max(widths, key=lambda w: (widths[w], w), default=0))
 
             for pos2 in tqdm(range(len(imageList)), desc="Concatenating images"):
-                image, imageName = self.__imageInfoList[pos2]
-                heightImage = image.shape[0]
+                imageName = self.__imageInfoList[pos2][1]
+                heightImage = imageList[pos2].shape[0]
                 if(heightSum + heightImage > 60000):
                     concatImage = cv2.vconcat(imageList[pos1:pos2+1])
                     

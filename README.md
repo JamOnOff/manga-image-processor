@@ -65,7 +65,7 @@ python MangaImageProcessor.py --ignore-text example.com "Example Scans"
 # Cut at a fixed height, equal to the image width
 python MangaImageProcessor.py -m s
 
-# Concatenate the pages vertically (they must all have the same width)
+# Concatenate the pages vertically (scaled to the most common width)
 python MangaImageProcessor.py -m c
 ```
 
