@@ -28,12 +28,14 @@ class MangaImageProcessor:
         self.__parser.add_argument('-l', '--detect-lang', nargs='+', default='en', help="Language to detect, default = English")
         self.__parser.add_argument('--separate', action='store_true', help='Kept for compatibility: OCR mode always separates images with and without text (output and output_no_text)')
         self.__parser.add_argument('--ignore-text', dest='ignore_text', nargs='*', default=['manhuadragon.com'], help='Watermarks that do not count as text in OCR mode (default: manhuadragon.com)')
-        self.__parser.add_argument('--fast', action='store_true', help='In OCR mode, detect text at reduced resolution: about twice as fast, but may miss some short texts')
+        self.__parser.add_argument('--engine', choices=['rapidocr', 'easyocr'], default='rapidocr', help='OCR engine (default: rapidocr)')
+        self.__parser.add_argument('--cpu', action='store_true', help='Do not use the graphics card in OCR mode (by default it is used when available)')
+        self.__parser.add_argument('--fast', action='store_true', help='Only with --engine easyocr: detect text at reduced resolution: about twice as fast, but may miss some short texts')
 
         self.__args = self.__parser.parse_args()
 
         self.__Images = Images(self.__args.input)
-        self.__OCRController = OCRController(self.__args.detect_lang, self.__args.ignore_text, self.__args.fast)
+        self.__OCRController = OCRController(self.__args.detect_lang, self.__args.ignore_text, self.__args.fast, self.__args.engine, self.__args.cpu)
 
     def process(self):
         """
@@ -62,7 +64,7 @@ class MangaImageProcessor:
             if not output2:
                 output2 = output + '_no_text'
             
-            self.__OCRController.splitImage(self.__Images.getImagesInfoList(), output, output2)
+            self.__OCRController.splitImage(self.__Images.getJoinedImage(), output, output2)
 
         
 

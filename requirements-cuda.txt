@@ -1,0 +1,5 @@
+# Igual que requirements.txt, pero con CUDA 12 para NVIDIA (Windows o Linux). Python 3.11 o posterior.
+rapidocr==3.10.1
+onnxruntime-gpu[cuda,cudnn]==1.24.4
+opencv-python-headless==5.1.0.95
+tqdm==4.66.1

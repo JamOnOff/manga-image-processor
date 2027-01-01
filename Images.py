@@ -34,7 +34,7 @@ class Images:
 
         for fileName in tqdm(nameList, desc= "Loading images"): # Recorre los archivos de la carpeta de entrada
             if fileName.lower().endswith((".jpg", ".png", ".webp")):
-                img = cv2.imread(os.path.join(input_dir, fileName), cv2.IMREAD_UNCHANGED)
+                img = cv2.imread(os.path.join(input_dir, fileName), cv2.IMREAD_COLOR)
                 completeImageName = os.path.splitext(fileName)[0]
                 imageName = extractLetters(completeImageName)
 
@@ -73,6 +73,25 @@ class Images:
 
     def getImagesInfoList(self):
         return self.__imageInfoList
+
+    def getJoinedImage(self):
+        """
+        Joins all the images into one continuous strip, scaled to the widest one,
+        so that the end of each image connects with the start of the next.
+
+        Returns:
+            list: The strip and its name, in the same format as getImagesInfoList.
+        """
+        if not self.__imageInfoList:
+            return []
+
+        width = max(img.shape[1] for img, _ in self.__imageInfoList)
+        images = []
+        for img, _ in self.__imageInfoList:
+            if img.shape[1] != width:
+                img = cv2.resize(img, (width, round(img.shape[0] * width / img.shape[1])), interpolation=cv2.INTER_CUBIC)
+            images.append(img)
+        return [[cv2.vconcat(images), self.__imageInfoList[0][1]]]
     
     def concatenateImages(self, output_dir):
             """

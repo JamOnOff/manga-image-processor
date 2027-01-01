@@ -1,50 +1,106 @@
 # Manga Image Processor
 
-Program for manga image processing by splitting or concatenating. 
+A command-line program that cuts manga and webtoon pages without splitting the text.
 
-The main function is optical character recognition ([OCR](jaided.ai/easyocr/)) division with layers to crop images up to 60,000 pixels tall while preserving the text separately in the images.
+In its main mode, it joins all the pages into one continuous strip, finds the text with OCR, and cuts around it. Text that was split between two pages comes out whole. It can also cut pages at a fixed height or concatenate them.
 
-````
--h, --help                                        Print help information
--i, --input       path to folder                  Path to the images to be processed (default: input)
--o, --output      path to folder                  Path to where the images will be saved (default: output)
--o2, --output2    path to folder                  Functional only in OCR mode. Path where non-text images will be saved (default: output path + _no_text)
---separate                                        Kept for compatibility: OCR mode always separates images with and without text
---ignore-text     text [text ...]                 Watermarks that do not count as text in OCR mode (default: manhuadragon.com)
---fast                                            In OCR mode, detect text on a reduced copy: about twice as fast, but may miss some short texts. By default detection uses full resolution (saved images always keep full resolution)
--m, --mode {s, c, ocr}                            Processing mode: 
-                                                      split (s): Dividing the image vertically by the width results in images with dimensions of width x width.
-                                                      concatenate (c): Vertically concatenate images. If the height limit of a single image is exceeded, several images will be created.
-                                                      split-with-ocr (ocr): The software detects the text within the image and separates it vertically into individual images without causing any harm to the text (default).
+## Installation
 
--l, --detect-lang { jaided.ai/easyocr/ }          Language to detect (ko, en, es, ...), default = English (en)
+You need Python 3.11 or later. Everything is installed inside the project folder.
 
-````
+Windows:
 
-## Ejemplos de uso
+```bash
+py -3.11 -m venv .venv
+.venv\Scripts\python -m pip install --no-cache-dir -r requirements.txt
+```
 
-### Uso básico (usa carpetas por defecto)
-Coloca las imágenes en la carpeta `input` y ejecuta:
+Linux and macOS:
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install --no-cache-dir -r requirements.txt
+```
+
+The examples below use `python` for the Python inside `.venv`.
+
+### Hardware acceleration
+
+The program picks the acceleration available on your machine, or uses the processor if there is none. It prints which one it is using when it starts. Use `--cpu` to turn acceleration off.
+
+| Machine | File to install | Acceleration |
+|---|---|---|
+| Windows with an AMD, Intel or NVIDIA graphics card | `requirements.txt` | DirectML |
+| Windows or Linux with an NVIDIA graphics card | `requirements-cuda.txt` | CUDA 12 |
+| macOS | `requirements.txt` | CoreML |
+| Linux without an NVIDIA graphics card | `requirements.txt` | None (processor) |
+
+Install only one of these files in each environment, because the ONNX Runtime packages conflict with each other.
+
+DirectML (Radeon RX 580) and the processor have been tested on Windows. CUDA, CoreML and Linux have not been tested.
+
+## Usage
+
+Put the images (`.jpg`, `.png` or `.webp`) in the `input` folder and run:
+
 ```bash
 python MangaImageProcessor.py
 ```
-Las imágenes con texto se guardarán en `output` y las zonas sin texto en `output_no_text`.
-Ambas carpetas comparten una numeración única (`0001`, `0002`, ...) en orden de lectura.
 
-Las páginas se leen según los números de su nombre (`001.webp`, `002.webp`, ...). Si los nombres no indican el orden, hay que renombrarlas antes.
+- Cuts with text are saved in `output`, and areas without text in `output_no_text`.
+- Both folders share one numbering (`0001`, `0002`, ...) in reading order.
+- If the pages have different widths, they are scaled to the widest one.
 
-### Especificar carpetas personalizadas
+Pages are read in the order of the numbers in their file names (`001.webp`, `002.webp`, ...). If the names do not follow the reading order, rename the files first.
+
+### More examples
+
 ```bash
-python MangaImageProcessor.py -i mi_carpeta_entrada -o mi_carpeta_salida
+# Choose the folders
+python MangaImageProcessor.py -i my_pages -o my_cuts
+
+# Ignore other watermarks
+python MangaImageProcessor.py --ignore-text example.com "Example Scans"
+
+# Cut at a fixed height, equal to the image width
+python MangaImageProcessor.py -m s
+
+# Concatenate the pages vertically (they must all have the same width)
+python MangaImageProcessor.py -m c
 ```
 
-### Modo split o concatenate
+### Options
+
+| Option | Description |
+|---|---|
+| `-h`, `--help` | Show the help. |
+| `-i`, `--input` | Folder with the images. Default: `input`. |
+| `-o`, `--output` | Folder for the results. Default: `output`. |
+| `-o2`, `--output2` | OCR mode: folder for areas without text. Default: the output folder name plus `_no_text`. |
+| `-m`, `--mode` | `ocr` (default): cut around the text. `s`: cut at a fixed height. `c`: concatenate. |
+| `-l`, `--detect-lang` | Languages of the text. Default: `en`. |
+| `--ignore-text` | Watermarks that do not count as text. Default: `manhuadragon.com`. |
+| `--engine` | OCR engine: `rapidocr` (default) or `easyocr`. |
+| `--cpu` | Do not use hardware acceleration. |
+| `--fast` | EasyOCR only: detect text at a lower resolution. It is about twice as fast, but may miss short texts. |
+| `--separate` | Has no effect. Kept so that older commands still work. |
+
+## OCR engines
+
+**RapidOCR** is the default. It accepts English, Spanish, French, German, Italian and Portuguese (`en`, `es`, `fr`, `de`, `it`, `pt`), but has only been tested with English. It ignores Chinese characters, such as untranslated sound effects.
+
+**EasyOCR** supports [more languages](https://www.jaided.ai/easyocr/), but is much slower. It uses CUDA if the installed PyTorch supports it. Install it in a separate environment with Python 3.10:
+
 ```bash
-python MangaImageProcessor.py -i input -o output -m s  # Split
-python MangaImageProcessor.py -i input -o output -m c  # Concatenate
+py -3.10 -m venv .venv-easyocr
+.venv-easyocr\Scripts\python -m pip install --no-cache-dir -r requirements-easyocr.txt
+.venv-easyocr\Scripts\python MangaImageProcessor.py --engine easyocr -l ko en
 ```
 
-### Detectar múltiples idiomas
+It downloads its models to the `models` folder the first time.
+
+## Tests
+
 ```bash
-python MangaImageProcessor.py -l en es ko
+python test_ocr_controller.py
 ```

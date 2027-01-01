@@ -1,44 +1,107 @@
 import os
+import re
 import cv2
-import easyocr
-import torch
 
 from difflib import SequenceMatcher
-from easyocr.utils import get_paragraph
 from tqdm import tqdm
 
-MIN_CONFIDENCE = 0.24 # por debajo de esto, lo detectado suele ser un dibujo o una onomatopeya
-FAST_CANVAS = 1280 # lado máximo, en píxeles, con el que se busca texto en modo rápido
+LINE_GAP = 25 # píxeles de separación hasta los que dos líneas van en el mismo recorte
+CHINESE = re.compile("[\u4e00-\u9fff]")
+RAPIDOCR_LANGUAGES = {"en", "es", "fr", "de", "it", "pt"}
+# Aceleración de ONNX Runtime, en orden de preferencia: proveedor -> opción de RapidOCR
+ACCELERATORS = {
+    "CUDAExecutionProvider": "use_cuda", # NVIDIA
+    "DmlExecutionProvider": "use_dml", # cualquier tarjeta gráfica en Windows
+    "CoreMLExecutionProvider": "use_coreml", # Mac
+}
+FAST_CANVAS = 1600 # lado máximo, en píxeles, con el que se busca texto en modo rápido
 FULL_CANVAS = 2560 # igual a maxHeight: no reduce la imagen
+
+MAX_SAVE_HEIGHT = 60000 # un JPEG no admite más de 65535 píxeles de alto
+
+def chooseAccelerator(available, cpu = False):
+    """Returns the first accelerator present in the available ONNX Runtime providers, or None."""
+    return None if cpu else next((p for p in ACCELERATORS if p in available), None)
 
 class OCRController:
     __entity = None
     
-    __reader = None
+    __readLines = None
     __data = []
 
-    def __new__(cls, detectLanguage, ignoreText = (), fast = False):
+    def __new__(cls, detectLanguage, ignoreText = (), fast = False, engine = "rapidocr", cpu = False):
         if cls.__entity is None:
             cls.__entity = super(OCRController, cls).__new__(cls)
-            cls.__entity.__initialize(detectLanguage, ignoreText, fast)
+            cls.__entity.__initialize(detectLanguage, ignoreText, fast, engine, cpu)
         return cls.__entity
 
 
-    def __initialize(self, detectLanguage, ignoreText, fast):
-        self.__canvasSize = FAST_CANVAS if fast else FULL_CANVAS
+    def __initialize(self, detectLanguage, ignoreText, fast, engine, cpu):
         self.__ignoreText = [''.join(filter(str.isalnum, t.lower())) for t in ignoreText]
+        languages = detectLanguage if isinstance(detectLanguage, list) else [detectLanguage]
+        languages = [L.lower() for L in languages]
 
-        # Verifica si CUDA (GPU) está disponible
-        if torch.cuda.is_available():
-            self.__device = 'cuda'
+        if engine == 'easyocr':
+            self.__minConfidence = 0.2 # por debajo de esto, lo detectado suele ser un dibujo o una onomatopeya
+            self.__readLines = self.__loadEasyOCR(languages, fast, cpu)
         else:
-            self.__device = 'cpu'
+            self.__minConfidence = 0.5
+            self.__readLines = self.__loadRapidOCR(languages, cpu)
 
-        # Inicializa EasyOCR con el dispositivo apropiado
-        if isinstance(detectLanguage, list):
-            self.__reader = easyocr.Reader([L.lower() for L in detectLanguage], model_storage_directory="models", gpu=self.__device)
-        else:
-            self.__reader = easyocr.Reader([detectLanguage.lower()], model_storage_directory="models", gpu=self.__device)
+    # Cada motor se importa solo si se usa, para no tener que instalar los dos.
+    # Ambos devuelven una función: imagen -> [(4 puntos, texto, confianza)]
+
+    def __loadEasyOCR(self, languages, fast, cpu):
+        import easyocr
+        import torch
+
+        gpu = not cpu and (torch.cuda.is_available() or torch.backends.mps.is_available())
+        canvasSize = FAST_CANVAS if fast else FULL_CANVAS
+        reader = easyocr.Reader(languages, model_storage_directory="models", gpu=gpu)
+        print(f"OCR: EasyOCR ({reader.device})")
+        return lambda img: reader.readtext(img, batch_size=5, canvas_size=canvasSize)
+
+    def __loadRapidOCR(self, languages, cpu):
+        unsupported = set(languages) - RAPIDOCR_LANGUAGES
+        if unsupported:
+            raise SystemExit(f"RapidOCR is not set up for {', '.join(sorted(unsupported))}. Use --engine easyocr")
+
+        import onnxruntime
+        from rapidocr import RapidOCR
+
+        accelerator = chooseAccelerator(onnxruntime.get_available_providers(), cpu)
+        if accelerator == "CUDAExecutionProvider" and hasattr(onnxruntime, "preload_dlls"):
+            onnxruntime.preload_dlls() # encuentra CUDA aunque esté instalado con pip
+
+        params = {
+            "Global.use_cls": False, # no hay texto al revés
+            "Global.max_side_len": FULL_CANVAS,
+            "Global.text_score": 0.0, # la confianza se filtra después
+            "Global.log_level": "error",
+        }
+        if accelerator:
+            params[f"EngineConfig.onnxruntime.{ACCELERATORS[accelerator]}"] = True
+        reader = RapidOCR(params=params)
+
+        # ONNX Runtime pasa al procesador sin avisar si la aceleración no arranca
+        used = reader._load_det_model().session.session.get_providers()[0]
+        print(f"OCR: RapidOCR ({used})")
+        if accelerator and used != accelerator:
+            print(f"Warning: {accelerator} could not start, using {used}")
+
+        def readLines(img):
+            result = reader(img)
+            if result.boxes is None:
+                return []
+            lines = []
+            for points, text, confidence in zip(result.boxes, result.txts, result.scores):
+                if CHINESE.search(text): # onomatopeyas y carteles del original sin traducir
+                    continue
+                if len(text.strip()) < 2: # una letra suelta suele ser un dibujo
+                    confidence = 0
+                lines.append((points, text, confidence))
+            return lines
+        return readLines
 
     def __isIgnored(self, text):
         # el OCR lee las marcas de agua con errores, por eso se compara por similitud
@@ -47,27 +110,20 @@ class OCRController:
 
     def __readText(self, img):
         """
-        Runs the OCR and groups the lines into paragraphs, like readtext(paragraph=True),
-        but keeping the best confidence of each paragraph (0 for ignored texts).
+        Runs the OCR on the image.
 
         Returns:
-            list: [box, text, confidence] for each paragraph.
+            list: [box, text, confidence] for each line (confidence 0 for ignored texts).
         """
-        lines = self.__reader.readtext(img, batch_size=5, canvas_size=self.__canvasSize)
         boxes = []
-        for box, text in get_paragraph(lines, x_ths=1.0, y_ths=0.5):
-            confidence = 0
-            for points, lineText, lineConfidence in lines:
-                x = sum(p[0] for p in points) / 4
-                y = sum(p[1] for p in points) / 4
-                inside = box[0][0] <= x <= box[2][0] and box[0][1] <= y <= box[2][1]
-                if inside and not self.__isIgnored(lineText):
-                    confidence = max(confidence, lineConfidence)
-            boxes.append([box, text, confidence])
+        for points, text, confidence in self.__readLines(img):
+            x1, x2 = int(min(p[0] for p in points)), int(max(p[0] for p in points))
+            y1, y2 = int(min(p[1] for p in points)), int(max(p[1] for p in points))
+            boxes.append([[[x1, y1], [x2, y1], [x2, y2], [x1, y2]], text, 0 if self.__isIgnored(text) else confidence])
         return boxes
 
     def __detectCollisionY_aux(self, list1 , list2):
-            dist = 10
+            dist = LINE_GAP
             p0 = list1[0]
             p2 = list1[2]
             
@@ -200,7 +256,7 @@ class OCRController:
             else:
                 self.__data = self.__readText(img)
             self.__data = self.__verifyData(self.__mergeBoxes(self.__data), img)
-            self.__data = [d for d in self.__data if d[2] >= MIN_CONFIDENCE]
+            self.__data = [d for d in self.__data if d[2] >= self.__minConfidence]
             self.__data.sort(key=lambda y: y[0][0][1]) # ordena las cajas por el eje 'Y' del primer punto
     
     def splitImage(self, imagesInfo, output_dir, output_dir2 = None):
@@ -229,12 +285,12 @@ class OCRController:
                 boxList = self.__createMissingBoxes(self.__data, img)
                 for i in tqdm(range(len(boxList)), desc = f"Saving image: {imageName}"):
                     box = boxList[i]
-                    splitImage = img[box[0][0][1]:box[0][2][1], 0:width]
-
                     dir = output_dir
                     if output_dir2 and not box[1]:
                         dir = output_dir2
 
-                    imageName_output = "_".join(filter(None, [f"{numImagen:04d}", imageName])) + ".jpg"
-                    cv2.imwrite(os.path.join(dir, imageName_output), splitImage)
-                    numImagen += 1
+                    for y in range(box[0][0][1], box[0][2][1], MAX_SAVE_HEIGHT):
+                        splitImage = img[y:min(y + MAX_SAVE_HEIGHT, box[0][2][1]), 0:width]
+                        imageName_output = "_".join(filter(None, [f"{numImagen:04d}", imageName])) + ".jpg"
+                        cv2.imwrite(os.path.join(dir, imageName_output), splitImage)
+                        numImagen += 1

@@ -1,0 +1,9 @@
+.projectmem/events.jsonl
+.projectmem/watch.pid
+.projectmem/watch.log
+.projectmem/structure.json
+
+# entornos, modelos y descargas locales
+.venv*/
+models/
+__pycache__/
