@@ -41,13 +41,13 @@ if __name__ == "__main__":
         assert text == ["0002.jpg"], text
         assert noText == ["0001.jpg", "0003.jpg", "0004.jpg", "0005.jpg", "0006.jpg"], noText
 
-    # las páginas se unen en orden: al ancho mayor para recortar, y al más repetido para concatenar
+    # las páginas se unen en orden y al ancho más repetido
     pages = object.__new__(Images)
     pages._Images__imageInfoList = [[np.full((50, 100, 3), 10, np.uint8), "a"], [np.full((50, 50, 3), 20, np.uint8), "b"],
                                      [np.full((400, 200, 3), 30, np.uint8), "c"], [np.full((50, 100, 3), 40, np.uint8), "d"]]
     (strip, _), = pages.getJoinedImage()
-    assert strip.shape == (800, 200, 3)
-    assert [strip[y, 0, 0] for y in (99, 100, 299, 300, 699, 700)] == [10, 20, 20, 30, 30, 40]
+    assert strip.shape == (400, 100, 3)
+    assert [strip[y, 0, 0] for y in (49, 50, 149, 150, 349, 350)] == [10, 20, 20, 30, 30, 40]
     with tempfile.TemporaryDirectory() as tmp:
         pages.concatenateImages(tmp)
         assert cv2.imread(os.path.join(tmp, "d_1.jpg")).shape == (400, 100, 3)

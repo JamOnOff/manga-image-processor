@@ -49,7 +49,7 @@ python MangaImageProcessor.py
 
 - Cuts with text are saved in `output`, and areas without text in `output_no_text`.
 - Both folders share one numbering (`0001`, `0002`, ...) in reading order.
-- If the pages have different widths, they are scaled to the widest one.
+- If the pages have different widths, they are scaled to the most common width.
 
 Pages are read in the order of the numbers in their file names (`001.webp`, `002.webp`, ...). If the names do not follow the reading order, rename the files first.
 

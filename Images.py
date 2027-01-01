@@ -75,8 +75,10 @@ class Images:
     def getImagesInfoList(self):
         return self.__imageInfoList
 
-    def __imagesWithWidth(self, width):
-        # ajusta todas las imágenes a ese ancho, sin deformarlas
+    def __sameWidthImages(self):
+        # ajusta todas las imágenes al ancho más repetido (si hay empate, al mayor), sin deformarlas
+        widths = Counter(img.shape[1] for img, _ in self.__imageInfoList)
+        width = max(widths, key=lambda w: (widths[w], w), default=0)
         images = []
         for img, _ in self.__imageInfoList:
             if img.shape[1] != width:
@@ -87,7 +89,7 @@ class Images:
 
     def getJoinedImage(self):
         """
-        Joins all the images into one continuous strip, scaled to the widest one,
+        Joins all the images into one continuous strip, scaled to the most common width,
         so that the end of each image connects with the start of the next.
 
         Returns:
@@ -96,8 +98,7 @@ class Images:
         if not self.__imageInfoList:
             return []
 
-        width = max(img.shape[1] for img, _ in self.__imageInfoList)
-        return [[cv2.vconcat(self.__imagesWithWidth(width)), self.__imageInfoList[0][1]]]
+        return [[cv2.vconcat(self.__sameWidthImages()), self.__imageInfoList[0][1]]]
     
     def concatenateImages(self, output_dir):
             """
@@ -114,9 +115,7 @@ class Images:
             
             pos1 = 0
 
-            # el ancho más repetido; si hay empate, el mayor
-            widths = Counter(img.shape[1] for img, _ in self.__imageInfoList)
-            imageList = self.__imagesWithWidth(max(widths, key=lambda w: (widths[w], w), default=0))
+            imageList = self.__sameWidthImages()
 
             for pos2 in tqdm(range(len(imageList)), desc="Concatenating images"):
                 imageName = self.__imageInfoList[pos2][1]
